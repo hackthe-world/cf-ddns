@@ -1,0 +1,22 @@
+# Seconds. 60 is the lowest Cloudflare allows on every plan.
+ttl = 60
+
+# All of these must answer before a record is changed.
+ping = ["1.1.1.1", "8.8.8.8"]
+
+# Also look up the public IPv4 address this often. Off unless set. See the README.
+# ipv4_recheck_minutes = 30
+
+[[record]]
+name = "home.example.com"
+type = "AAAA"
+# Pick the address that ends like this. Useful when the machine has several.
+# suffix = "::2"
+
+[[record]]
+name = "home.example.com"
+type = "A"
+# Unset keeps the record's current setting.
+# proxied = false
+# Skips the lookup by name, so the token does not need Zone:Read.
+# zone_id = "0123456789abcdef0123456789abcdef"

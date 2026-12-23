@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup update stable && rustup default stable && rustup target add "$TARGET"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+      - run: cargo test --locked --target "$TARGET"
+      - name: Test against real network changes
+        run: |
+          test_binary="$(cargo test --locked --target "$TARGET" --test network --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "network") | .executable')"
+          sudo unshare --net "$test_binary" --ignored --nocapture
+      - run: cargo build --locked --release --target "$TARGET"
+      - name: Package
+        run: |
+          name="cf-ddns-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/cf-ddns" packaging/cf-ddns.service packaging/config.example.toml README.md LICENSE "dist/$name/"
+          tar -C dist --owner=0 --group=0 -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cf-ddns-${{ matrix.arch }}
+          path: '*.tar.gz'
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Cargo.toml has $version"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum *.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
